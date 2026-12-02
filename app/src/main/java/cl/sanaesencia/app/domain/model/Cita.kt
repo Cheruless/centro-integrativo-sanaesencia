@@ -17,15 +17,17 @@ enum class EstadoCita {
  * de la especialidad (1 o 2 bloques de 30 min).
  */
 data class Cita(
-    val id: Int,
+    val id: String,
     val fecha: LocalDate,
     val hora: LocalTime,
     val especialidad: Especialidad,
-    val precio: Double,
+    val precio: Long,
     val notas: String? = null,
-    val especialista: Especialista,
-    val paciente: Paciente,
-    val estado: EstadoCita = EstadoCita.PENDIENTE
+    val especialistaId: String,
+    val especialistaNombre: String,
+    val estado: EstadoCita = EstadoCita.PENDIENTE,
+    val horaFin: LocalTime = hora.plusMinutes(especialidad.duracionMinutos.toLong()),
+    val duracionMinutos: Int = especialidad.duracionMinutos
 ) {
     /** Nombre del servicio (equivale a `especialidad.displayName`). */
     val servicio: String
@@ -34,10 +36,6 @@ data class Cita(
     /** Bloques de 30 min que ocupa la cita (1 o 2). */
     val bloques: Int
         get() = especialidad.bloquesPorSesion
-
-    /** Hora de término de la sesión. */
-    val horaFin: LocalTime
-        get() = hora.plusMinutes(especialidad.duracionMinutos.toLong())
 
     /** Fecha en formato ISO: "2026-10-15". */
     val fechaLabel: String

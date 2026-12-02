@@ -20,12 +20,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.sanaesencia.app.data.ServiceLocator
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.Cita
 import cl.sanaesencia.app.ui.components.PacienteAvatar
 import cl.sanaesencia.app.domain.model.EstadoCita
-import cl.sanaesencia.app.domain.model.Paciente
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,13 +34,16 @@ fun HomeScreen(
     onNavigateProductos: () -> Unit,
     onNavigateAgendar: () -> Unit
 ) {
-    var paciente by remember { mutableStateOf<Paciente?>(null) }
+    val paciente by ServiceLocator.pacienteRepository.pacienteActual.collectAsState()
     var citas by remember { mutableStateOf<List<Cita>>(emptyList()) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            paciente = ServiceLocator.pacienteRepository.getPacienteActual()
-            citas = ServiceLocator.citaRepository.getCitas()
+        ServiceLocator.pacienteRepository.refrescarPerfil()
+        val resultado = ServiceLocator.citaRepository.getCitas()
+        citas = if (resultado is ApiResultado.Exito) {
+            resultado.datos
+        } else {
+            ServiceLocator.citaRepository.getCitasOffline()
         }
     }
 

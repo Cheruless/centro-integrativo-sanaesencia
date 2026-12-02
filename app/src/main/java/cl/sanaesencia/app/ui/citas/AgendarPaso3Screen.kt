@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cl.sanaesencia.app.util.aCLP
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 
 /**
@@ -26,10 +28,11 @@ fun AgendarPaso3Screen(
     viewModel: CitaViewModel,
     onCancelarClick: () -> Unit = {},
     onConfirmarClick: () -> Unit = {},
-    onConfirmarYPagarClick: (citaId: Int) -> Unit = {}
+    onConfirmarYPagarClick: (citaId: String) -> Unit = {}
 ) {
     val formState by viewModel.formState.collectAsState()
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val fmt = DateTimeFormatter.ofPattern("HH:mm")
 
     Scaffold(
@@ -101,7 +104,7 @@ fun AgendarPaso3Screen(
                     if (especialidad != null) {
                         DetalleFila(
                             "Precio",
-                            "$${(formState.precio ?: especialidad.precioBase).toInt()}"
+                            (formState.precio ?: especialidad.precioBase).aCLP()
                         )
                     }
 
@@ -158,9 +161,11 @@ fun AgendarPaso3Screen(
             // Confirmar y pagar (primario)
             Button(
                 onClick = {
-                    val id = viewModel.agendarParaPago()
-                    if (id != null) {
-                        onConfirmarYPagarClick(id)
+                    scope.launch {
+                        val id = viewModel.agendarParaPago()
+                        if (id != null) {
+                            onConfirmarYPagarClick(id)
+                        }
                     }
                 },
                 modifier = Modifier
@@ -179,9 +184,11 @@ fun AgendarPaso3Screen(
             // Confirmar (sin pago)
             OutlinedButton(
                 onClick = {
-                    val exito = viewModel.agendarCita()
-                    if (exito != null) {
-                        onConfirmarClick()
+                    scope.launch {
+                        val exito = viewModel.agendarCita()
+                        if (exito != null) {
+                            onConfirmarClick()
+                        }
                     }
                 },
                 modifier = Modifier

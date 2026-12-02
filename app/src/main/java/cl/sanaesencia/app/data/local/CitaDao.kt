@@ -4,28 +4,32 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 
-/** Consultas para la tabla de citas. */
+/**
+ * Acceso a la caché local de citas (tabla `citas`).
+ */
 @Dao
 interface CitaDao {
-    @Query("SELECT * FROM citas")
+
+    @Query("SELECT * FROM citas ORDER BY fecha, hora")
     suspend fun getAll(): List<CitaEntity>
 
     @Query("SELECT * FROM citas WHERE id = :id")
-    suspend fun getById(id: Int): CitaEntity?
-
-    @Insert
-    suspend fun insert(cita: CitaEntity): Long
-
-    @Query("UPDATE citas SET estado = 'CANCELADA' WHERE id = :id")
-    suspend fun cancelar(id: Int): Int
-
-    @Query("UPDATE citas SET estado = 'CONFIRMADA' WHERE id = :id AND estado = 'PENDIENTE'")
-    suspend fun confirmar(id: Int): Int
-
-    @Query("UPDATE citas SET estado = 'CONFIRMADA' WHERE id = :id AND estado = 'PENDIENTE'")
-    suspend fun pagar(id: Int): Int
+    suspend fun getById(id: String): CitaEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(citas: List<CitaEntity>)
+
+    @Query("DELETE FROM citas")
+    suspend fun borrarTodo()
+
+    @Transaction
+    suspend fun reemplazarTodo(citas: List<CitaEntity>) {
+        borrarTodo()
+        insertAll(citas)
+    }
+
+    @Query("DELETE FROM citas WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

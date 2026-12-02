@@ -1,37 +1,32 @@
 package cl.sanaesencia.app.domain.repository
 
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.ItemCarrito
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Contrato para el carrito de compras. Permite agregar,
- * modificar y eliminar items. El carrito es un solo conjunto
- * de productos con cantidades.
+ * Contrato para el carrito de compras. El carrito vive en el backend
+ * (asociado al paciente autenticado) y se expone como flujo local.
  */
 interface CarritoRepository {
-    /** Observa el carrito en tiempo real. */
-    fun obtenerCarritoFlow(): Flow<List<ItemCarrito>>
-    /** Devuelve los items actuales del carrito. */
-    suspend fun obtenerCarrito(): List<ItemCarrito>
-    /** Busca un item por el id del producto. */
-    suspend fun obtenerItemPorProductoId(productoId: Int): ItemCarrito?
-    /** Agrega un producto al carrito con la cantidad indicada. Si ya existe, suma esa cantidad. */
-    suspend fun agregarOIncrementar(productoId: Int, nombre: String, precio: Double, imagenResId: Int?, cantidad: Int = 1)
-    /** Inserta o reemplaza un item directo. */
-    suspend fun insertarItem(item: ItemCarrito)
-    /** Actualiza un item existente. */
-    suspend fun actualizarItem(item: ItemCarrito)
-    /** Elimina un item del carrito. */
-    suspend fun eliminarItem(item: ItemCarrito)
-    /** Elimina un item por su id. */
-    suspend fun eliminarPorId(id: Int)
-    /** Vacía todo el carrito. */
-    suspend fun vaciarCarrito()
+    /** Items del carrito actual (se refresca con cada operación). */
+    val carrito: StateFlow<List<ItemCarrito>>
 
-    /**
-     * Compra los productos del carrito: descuenta stock y vacía el carrito.
-     * Valida que haya stock suficiente para cada item.
-     * @return true si la compra fue exitosa, false si no hay stock suficiente.
-     */
-    suspend fun comprarProductos(): Boolean
+    /** Vuelve a pedir el carrito al backend. */
+    suspend fun refrescarCarrito(): ApiResultado<Unit>
+
+    /** Agrega un producto con la cantidad indicada. Si ya existe, suma. */
+    suspend fun agregarOIncrementar(productoId: String, cantidad: Int = 1): ApiResultado<Unit>
+
+    /** Cambia la cantidad de un ítem (0 lo elimina). */
+    suspend fun cambiarCantidad(itemId: String, cantidad: Int): ApiResultado<Unit>
+
+    /** Elimina un ítem del carrito. */
+    suspend fun eliminarPorId(itemId: String): ApiResultado<Unit>
+
+    /** Vacía todo el carrito. */
+    suspend fun vaciarCarrito(): ApiResultado<Unit>
+
+    /** Compra: crea la orden, paga (simulado) y vacía el carrito. */
+    suspend fun comprarProductos(): ApiResultado<Unit>
 }

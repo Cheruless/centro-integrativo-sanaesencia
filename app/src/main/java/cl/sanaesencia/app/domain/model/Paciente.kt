@@ -1,17 +1,11 @@
 package cl.sanaesencia.app.domain.model
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-
 /**
  * Paciente registrado en Sanaesencia. Contiene datos personales
- * y de contacto necesarios para agendar citas y comprar productos.
- * El RUT se guarda como run (sin puntos) + dígito verificador.
+ * y de contacto. El RUT se guarda como run (sin puntos) + dígito verificador.
  */
-@Entity(tableName = "pacientes")
 data class Paciente(
-    @PrimaryKey(autoGenerate = true)
-    val id: Int = 0,
+    val id: String = "",
     val run: String,
     val runDv: String,
     val primerNombre: String,
@@ -22,8 +16,7 @@ data class Paciente(
     val telefono: String,
     val fechaNacimiento: String? = null,
     val direccion: String? = null,
-    val fotoUri: String? = null,
-    val passwordHash: String = ""
+    val fotoUrl: String? = null
 ) {
     /** Nombre completo del paciente. */
     val nombreCompleto: String
@@ -40,7 +33,7 @@ data class Paciente(
         get() = formatearRut(run, runDv)
 
     companion object {
-        /** Formatea run+dvh a "12.345.678-K". */
+        /** Formatea run+dv a "12.345.678-K". */
         fun formatearRut(run: String, dv: String): String {
             val reversed = run.reversed()
             val formatted = reversed.chunked(3).joinToString(".").reversed()

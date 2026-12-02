@@ -1,6 +1,5 @@
 package cl.sanaesencia.app.ui.productos
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,15 +17,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.sanaesencia.app.data.ServiceLocator
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.Producto
-import kotlinx.coroutines.Dispatchers
+import cl.sanaesencia.app.util.aCLP
+import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
+/**
+ * Detalle de un producto del catálogo. Permite elegir cantidad
+ * y agregarlo al carrito vía CarritoRepository, mostrando el
+ * resultado de la operación en un snackbar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductoDetalleScreen(
@@ -67,17 +71,22 @@ fun ProductoDetalleScreen(
                     ExtendedFloatingActionButton(
                         onClick = {
                             if (sinStock) return@ExtendedFloatingActionButton
-                            coroutineScope.launch(Dispatchers.IO) {
-                                ServiceLocator.carritoRepository.agregarOIncrementar(
+                            coroutineScope.launch {
+                                val resultado = ServiceLocator.carritoRepository.agregarOIncrementar(
                                     productoId = producto.id,
-                                    nombre = producto.nombre,
-                                    precio = producto.precio,
-                                    imagenResId = producto.imagenResId,
                                     cantidad = cantidad
                                 )
-                                withContext(Dispatchers.Main) {
-                                    snackbarHostState.showSnackbar("Añadido al carro: $cantidad x ${producto.nombre}")
+                                val mensaje = when (resultado) {
+                                    is ApiResultado.Exito ->
+                                        "Añadido al carro: $cantidad x ${producto.nombre}"
+                                    is ApiResultado.ErrorApi ->
+                                        resultado.details ?: resultado.message
+                                    is ApiResultado.ErrorRed ->
+                                        "Sin conexión. Revisa tu red."
+                                    ApiResultado.SesionExpirada ->
+                                        "Tu sesión expiró. Inicia sesión nuevamente."
                                 }
+                                snackbarHostState.showSnackbar(mensaje)
                             }
                         },
                         icon = { Icon(Icons.Default.ShoppingCart, contentDescription = null) },
@@ -105,9 +114,9 @@ fun ProductoDetalleScreen(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (producto.imagenResId != null) {
-                    Image(
-                        painter = painterResource(id = producto.imagenResId),
+                if (producto.imagenUrl != null) {
+                    AsyncImage(
+                        model = producto.imagenUrl,
                         contentDescription = producto.nombre,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -142,7 +151,7 @@ fun ProductoDetalleScreen(
                 )
 
                 Text(
-                    text = "$ ${producto.precio.toInt()}",
+                    text = producto.precio.aCLP(),
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.ExtraBold

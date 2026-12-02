@@ -39,6 +39,15 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // URLs de los microservicios (demo: teléfono físico → IP LAN de la PC).
+        val props = Properties()
+        val localFile = rootProject.file("local.properties")
+        val ip = "192.168.1.91"
+        if (localFile.exists()) localFile.inputStream().use { props.load(it) }
+        buildConfigField("String", "AUTH_URL", "\"${props.getProperty("AUTH_URL", "http://$ip:8081/")}\"")
+        buildConfigField("String", "CLINICA_URL", "\"${props.getProperty("CLINICA_URL", "http://$ip:8082/")}\"")
+        buildConfigField("String", "TIENDA_URL", "\"${props.getProperty("TIENDA_URL", "http://$ip:8083/")}\"")
     }
 
     buildTypes {
@@ -65,6 +74,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -91,6 +101,16 @@ dependencies {
 
     // Lottie (animaciones)
     implementation(libs.lottie.compose)
+
+    // Red: Retrofit + OkHttp + Gson
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
+    implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
+    implementation(libs.gson)
+
+    // DataStore (tokens de sesión)
+    implementation(libs.datastore.preferences)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

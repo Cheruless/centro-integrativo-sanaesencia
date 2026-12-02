@@ -1,5 +1,6 @@
 package cl.sanaesencia.app.domain.repository
 
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.Producto
 
 /**
@@ -7,10 +8,12 @@ import cl.sanaesencia.app.domain.model.Producto
  * Permite buscar productos por id o por categoría.
  */
 interface ProductoRepository {
-    /** Devuelve todos los productos. */
-    fun getProductos(): List<Producto>
+    /** Devuelve todos los productos (o los de una categoría). */
+    suspend fun getProductos(categoria: String? = null): ApiResultado<List<Producto>>
+
     /** Busca un producto por su id. */
-    fun getProductoById(id: Int): Producto?
+    suspend fun getProductoById(id: String): ApiResultado<Producto>
+
     /** Filtra productos por categoría temática. */
-    fun getProductosByCategoria(categoria: String): List<Producto>
+    suspend fun getProductosByCategoria(categoria: String): ApiResultado<List<Producto>>
 }

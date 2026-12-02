@@ -28,7 +28,7 @@ import cl.sanaesencia.app.domain.model.Especialista
 fun EspecialistasScreen(
     viewModel: EspecialistaViewModel = viewModel(),
     onMenuClick: () -> Unit = {},
-    onAgendarCitaClick: (especialistaId: Int) -> Unit = {}
+    onAgendarCitaClick: (especialistaId: String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -171,7 +171,12 @@ fun EspecialistaCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${especialista.primerNombre.first()}${especialista.apellidoPaterno.first()}",
+                        text = especialista.nombreCompleto.split(" ")
+                            .filter { it.isNotBlank() }
+                            .map { it.first() }
+                            .take(2)
+                            .joinToString("")
+                            .uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer

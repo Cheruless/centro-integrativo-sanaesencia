@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.sanaesencia.app.domain.model.Especialidad
+import cl.sanaesencia.app.util.aCLP
 
 /**
  * Paso 1 del agendamiento: selección de Especialidad.
@@ -29,7 +30,7 @@ fun AgendarPaso1Screen(
     viewModel: CitaViewModel,
     onVolverClick: () -> Unit = {},
     onContinuarClick: () -> Unit = {},
-    especialistaPreseleccionadoId: Int? = null
+    especialistaPreseleccionadoId: String? = null
 ) {
     val formState by viewModel.formState.collectAsState()
     val scrollState = rememberScrollState()
@@ -175,7 +176,7 @@ private fun EspecialidadCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${especialidad.duracionMinutos} min · $${especialidad.precioBase.toInt()}",
+                        text = "${especialidad.duracionMinutos} min · ${especialidad.precioBase.aCLP()}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold

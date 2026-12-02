@@ -3,6 +3,8 @@ package cl.sanaesencia.app.ui.citas
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cl.sanaesencia.app.data.ServiceLocator
+import cl.sanaesencia.app.domain.ApiResultado
+import cl.sanaesencia.app.domain.model.BloqueDisponible
 import cl.sanaesencia.app.domain.model.Cita
 import cl.sanaesencia.app.domain.model.Especialidad
 import cl.sanaesencia.app.domain.model.Especialista
@@ -10,7 +12,7 @@ import cl.sanaesencia.app.domain.model.EstadoCita
 import cl.sanaesencia.app.domain.model.Horario
 import cl.sanaesencia.app.domain.repository.CitaRepository
 import cl.sanaesencia.app.domain.repository.EspecialistaRepository
-import cl.sanaesencia.app.domain.repository.PacienteRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,11 +49,10 @@ data class AgendarCitaFormState(
     val especialistasFiltrados: List<Especialista> = emptyList(),
     val especialistasBusqueda: List<Especialista> = emptyList(),
     val bloquesDisponibles: List<Horario> = emptyList(),
-    val bloquesPorEspecialista: Map<Int, List<Horario>> = emptyMap(),
     val diasConDisponibilidad: Set<LocalDate> = emptySet(),
-    val precio: Double? = null,
+    val precio: Long? = null,
     val duracionMinutos: Int? = null,
-    val especialistaPreseleccionadoId: Int? = null,
+    val especialistaPreseleccionadoId: String? = null,
     val isSubmitting: Boolean = false,
     val formError: String? = null,
     val isAgendadoExitoso: Boolean = false
@@ -62,18 +63,17 @@ enum class EstadoPago { INACTIVO, PROCESANDO, EXITOSO }
 
 /** Estado de la pantalla de procesamiento de pago. */
 data class PagoUiState(
-    val citaId: Int? = null,
+    val citaId: String? = null,
     val estado: EstadoPago = EstadoPago.INACTIVO
 )
 
 /**
  * ViewModel principal de citas. Gestiona el listado, el formulario
- * de agendamiento en 3 pasos, el motor de disponibilidad y el pago mock.
+ * de agendamiento en 3 pasos, la disponibilidad vía API y el pago mock.
  */
 class CitaViewModel(
     private val citaRepository: CitaRepository = ServiceLocator.citaRepository,
-    private val especialistaRepository: EspecialistaRepository = ServiceLocator.especialistaRepository,
-    private val pacienteRepository: PacienteRepository = ServiceLocator.pacienteRepository
+    private val especialistaRepository: EspecialistaRepository = ServiceLocator.especialistaRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CitasUiState())
@@ -85,10 +85,16 @@ class CitaViewModel(
     private val _pagoState = MutableStateFlow(PagoUiState())
     val pagoState: StateFlow<PagoUiState> = _pagoState.asStateFlow()
 
-    private val todosLosEspecialistas: List<Especialista>
-        get() = especialistaRepository.getEspecialistas()
+    private var todosLosEspecialistas: List<Especialista> = emptyList()
+    private var especialistasJob: Job? = null
+    private var disponibilidadJob: Job? = null
+
+    /** Caché en memoria de bloques por (especialista, fecha, especialidad). */
+    private val disponibilidadCache =
+        mutableMapOf<Triple<String, LocalDate, Especialidad>, List<BloqueDisponible>>()
 
     init {
+        cargarEspecialistas()
         cargarCitas()
     }
 
@@ -98,7 +104,8 @@ class CitaViewModel(
     fun cargarCitas() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            val lista = citaRepository.getCitas()
+            val r = citaRepository.getCitas()
+            val lista = if (r is ApiResultado.Exito) r.datos else citaRepository.getCitasOffline()
             _uiState.update { it.copy(citas = lista, isLoading = false) }
         }
     }
@@ -109,14 +116,16 @@ class CitaViewModel(
     }
 
     /** Cancela una cita y recarga el listado. */
-    fun cancelarCita(idCita: Int) {
+    fun cancelarCita(idCita: String) {
         viewModelScope.launch {
-            val exito = citaRepository.cancelarCita(idCita)
-            if (exito) {
-                _uiState.update { it.copy(mensajeExito = "Cita cancelada con éxito.") }
-                cargarCitas()
-            } else {
-                _uiState.update { it.copy(mensajeError = "No se pudo cancelar la cita.") }
+            when (val r = citaRepository.cancelarCita(idCita)) {
+                is ApiResultado.Exito -> {
+                    _uiState.update { it.copy(mensajeExito = "Cita cancelada con éxito.") }
+                    cargarCitas()
+                }
+                else -> _uiState.update {
+                    it.copy(mensajeError = mensajeDeError(r, "No se pudo cancelar la cita."))
+                }
             }
         }
     }
@@ -132,10 +141,13 @@ class CitaViewModel(
      * Resetea el formulario. Si se pasa un [especialistaPreseleccionadoId],
      * precarga ese profesional y limita las especialidades visibles a las suyas.
      */
-    fun iniciarFormulario(especialistaPreseleccionadoId: Int? = null) {
+    suspend fun iniciarFormulario(especialistaPreseleccionadoId: String? = null) {
+        especialistasJob?.join()
         var state = AgendarCitaFormState()
         if (especialistaPreseleccionadoId != null) {
-            val esp = especialistaRepository.getEspecialistaById(especialistaPreseleccionadoId)
+            val esp = especialistaRepository
+                .getEspecialistaById(especialistaPreseleccionadoId)
+                .datosONull()
             if (esp != null) {
                 state = state.copy(
                     especialistaPreseleccionadoId = especialistaPreseleccionadoId,
@@ -144,6 +156,7 @@ class CitaViewModel(
             }
         }
         _formState.value = recalcularDerivados(state)
+        cargarDisponibilidad()
     }
 
     /** Selecciona la especialidad y limpia la hora. */
@@ -162,6 +175,7 @@ class CitaViewModel(
             }
             recalcularDerivados(next)
         }
+        cargarDisponibilidad()
     }
 
     /**
@@ -188,6 +202,7 @@ class CitaViewModel(
             }
             recalcularDerivados(next)
         }
+        cargarDisponibilidad()
     }
 
     /**
@@ -203,6 +218,7 @@ class CitaViewModel(
             }
             recalcularDerivados(next)
         }
+        cargarDisponibilidad()
     }
 
     /** Selecciona un bloque horario disponible. */
@@ -236,6 +252,7 @@ class CitaViewModel(
                 prev.copy(especialistaSeleccionado = null, fecha = null, hora = null, formError = null)
             )
         }
+        cargarDisponibilidad()
     }
 
     /** Cambia el mes visible del calendario sin perder la fecha seleccionada. */
@@ -251,7 +268,7 @@ class CitaViewModel(
      * Crea la cita en estado PENDIENTE y muestra la notificación de agendada.
      * @return id de la cita, o null si la validación falló.
      */
-    fun agendarCita(): Int? {
+    suspend fun agendarCita(): String? {
         val id = crearCita() ?: return null
         val fecha = _formState.value.fecha
         if (fecha != null) {
@@ -264,9 +281,9 @@ class CitaViewModel(
      * Crea la cita en PENDIENTE sin notificación de agendada.
      * Se usa con "Confirmar y pagar" — la notificación viene del pago.
      */
-    fun agendarParaPago(): Int? = crearCita()
+    suspend fun agendarParaPago(): String? = crearCita()
 
-    private fun crearCita(): Int? {
+    private suspend fun crearCita(): String? {
         val current = _formState.value
 
         val especialidad = current.especialidad
@@ -284,33 +301,35 @@ class CitaViewModel(
 
         _formState.update { it.copy(isSubmitting = true) }
 
-        val nuevaCita = Cita(
-            id = 0,
+        val resultado = citaRepository.agendarCita(
+            especialistaId = especialista.id,
+            especialidad = especialidad,
             fecha = fecha,
             hora = hora,
-            especialidad = especialidad,
-            precio = current.precio ?: especialidad.precioBase,
-            notas = current.notas.ifBlank { null },
-            especialista = especialista,
-            paciente = pacienteRepository.getPacienteActual(),
-            estado = EstadoCita.PENDIENTE
+            notas = current.notas.ifBlank { null }
         )
 
-        val id = citaRepository.agendarCita(nuevaCita)
-
-        return if (id != null) {
-            cargarCitas()
-            _formState.update { it.copy(isSubmitting = false, isAgendadoExitoso = true, formError = null) }
-            id
-        } else {
-            _formState.update {
-                it.copy(isSubmitting = false, formError = "Error al agendar la cita. Inténtalo de nuevo.")
+        return when (resultado) {
+            is ApiResultado.Exito -> {
+                cargarCitas()
+                _formState.update {
+                    it.copy(isSubmitting = false, isAgendadoExitoso = true, formError = null)
+                }
+                resultado.datos.id
             }
-            null
+            else -> {
+                _formState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        formError = mensajeDeError(resultado, "Error al agendar la cita. Inténtalo de nuevo.")
+                    )
+                }
+                null
+            }
         }
     }
 
-    private fun fallar(mensaje: String): Int? {
+    private fun fallar(mensaje: String): String? {
         _formState.update { it.copy(formError = mensaje) }
         return null
     }
@@ -318,21 +337,27 @@ class CitaViewModel(
     // --- Pago mock ---
 
     /** Inicia el procesamiento de pago para una cita. */
-    fun iniciarPago(citaId: Int) {
+    fun iniciarPago(citaId: String) {
         _pagoState.value = PagoUiState(citaId = citaId, estado = EstadoPago.PROCESANDO)
     }
 
     /** Completa el pago: cambia la cita a CONFIRMADA y notifica al usuario. */
     fun completarPago() {
         val citaId = _pagoState.value.citaId ?: return
-        val exito = citaRepository.pagarCita(citaId)
-        if (exito) {
-            _pagoState.update { it.copy(estado = EstadoPago.EXITOSO) }
-            _uiState.update { it.copy(mensajeExito = "Se ha confirmado tu cita exitosamente") }
-            cargarCitas()
-        } else {
-            _pagoState.update { it.copy(estado = EstadoPago.EXITOSO) }
-            _uiState.update { it.copy(mensajeError = "No se pudo procesar el pago.") }
+        viewModelScope.launch {
+            when (val r = citaRepository.pagarCita(citaId)) {
+                is ApiResultado.Exito -> {
+                    _pagoState.update { it.copy(estado = EstadoPago.EXITOSO) }
+                    _uiState.update { it.copy(mensajeExito = "Se ha confirmado tu cita exitosamente") }
+                    cargarCitas()
+                }
+                else -> {
+                    _pagoState.update { it.copy(estado = EstadoPago.EXITOSO) }
+                    _uiState.update {
+                        it.copy(mensajeError = mensajeDeError(r, "No se pudo procesar el pago."))
+                    }
+                }
+            }
         }
     }
 
@@ -341,15 +366,68 @@ class CitaViewModel(
         _pagoState.value = PagoUiState()
     }
 
-    // --- Motor de disponibilidad ---
+    // --- Disponibilidad vía API ---
+
+    /** Carga el catálogo de especialistas para los filtros del formulario. */
+    private fun cargarEspecialistas() {
+        especialistasJob = viewModelScope.launch {
+            when (val r = especialistaRepository.getEspecialistas()) {
+                is ApiResultado.Exito -> {
+                    todosLosEspecialistas = r.datos
+                    _formState.update { recalcularDerivados(it) }
+                }
+                else -> Unit
+            }
+        }
+    }
 
     /**
-     * Recalcula todos los listados derivados (especialidades visibles,
-     * especialistas filtrados, bloques libres, días con disponibilidad)
-     * a partir de la selección actual.
+     * Pide los bloques disponibles al repositorio cuando cambian
+     * especialista, fecha o especialidad. Usa una caché en memoria
+     * para no repetir la misma consulta.
+     */
+    private fun cargarDisponibilidad() {
+        disponibilidadJob?.cancel()
+        val estado = _formState.value
+        val especialista = estado.especialistaSeleccionado
+        val fecha = estado.fecha
+        val especialidad = estado.especialidad
+        if (especialista == null || fecha == null || especialidad == null) {
+            _formState.update { it.copy(bloquesDisponibles = emptyList()) }
+            return
+        }
+        val clave = Triple(especialista.id, fecha, especialidad)
+        val cacheados = disponibilidadCache[clave]
+        if (cacheados != null) {
+            _formState.update { it.copy(bloquesDisponibles = aHorariosDisponibles(cacheados)) }
+            return
+        }
+        disponibilidadJob = viewModelScope.launch {
+            _formState.update { it.copy(bloquesDisponibles = emptyList()) }
+            when (val r = citaRepository.getDisponibilidad(especialista.id, fecha, especialidad)) {
+                is ApiResultado.Exito -> {
+                    disponibilidadCache[clave] = r.datos
+                    _formState.update { it.copy(bloquesDisponibles = aHorariosDisponibles(r.datos)) }
+                }
+                else -> _formState.update {
+                    it.copy(formError = mensajeDeError(r, "No se pudo cargar la disponibilidad."))
+                }
+            }
+        }
+    }
+
+    /** Convierte los bloques libres del API en horarios para el picker de hora. */
+    private fun aHorariosDisponibles(bloques: List<BloqueDisponible>): List<Horario> =
+        bloques.filter { it.disponible }.map { Horario(it.horaInicio) }
+
+    // --- Derivados del formulario ---
+
+    /**
+     * Recalcula los listados derivados (especialidades visibles,
+     * especialistas filtrados y días de atención del mes) a partir
+     * de la selección actual. Los bloques horarios se cargan aparte.
      */
     private fun recalcularDerivados(prev: AgendarCitaFormState): AgendarCitaFormState {
-        val citas = citaRepository.getCitas()
         val especialidad = prev.especialidad
         val especialista = prev.especialistaSeleccionado
         val fecha = prev.fecha
@@ -366,112 +444,40 @@ class CitaViewModel(
                 (fecha == null || esp.atiendeEn(fecha.dayOfWeek))
         }
 
-        val bloquesPorEspecialista: Map<Int, List<Horario>> =
-            if (especialidad != null && fecha != null) {
-                especialistasFiltrados.associate { esp ->
-                    esp.id to bloquesDisponiblesDe(esp, especialidad, fecha, citas)
-                }
-            } else {
-                emptyMap()
-            }
-
-        val bloquesDisponibles: List<Horario> =
-            when {
-                especialidad == null || fecha == null -> emptyList()
-                especialista != null -> bloquesPorEspecialista[especialista.id] ?: emptyList()
-                else -> {
-                    val todos = bloquesPorEspecialista.values.flatten().map { it.inicio }.toSet()
-                    Horario.horasValidasParaSesion(especialidad.bloquesPorSesion)
-                        .filter { it.inicio in todos }
-                }
-            }
-
         val diasConDisponibilidad =
-            diasConDisponibilidadDelMes(prev.mesVisible, especialidad, especialista, citas)
+            diasDeAtencionDelMes(prev.mesVisible, especialista, especialistasFiltrados)
 
         return prev.copy(
             especialidadesVisibles = especialidadesVisibles,
             especialistasFiltrados = especialistasFiltrados,
-            bloquesPorEspecialista = bloquesPorEspecialista,
-            bloquesDisponibles = bloquesDisponibles,
             diasConDisponibilidad = diasConDisponibilidad
         )
     }
 
     /**
-     * Calcula los bloques horarios libres de un especialista en una fecha,
-     * considerando los bloques ocupados por citas existentes.
+     * Marca los días del mes en que hay atención, usando los días
+     * de atención del especialista (o de los filtrados si no hay uno
+     * seleccionado). No consulta la red.
      */
-    private fun bloquesDisponiblesDe(
-        esp: Especialista,
-        especialidad: Especialidad,
-        fecha: LocalDate,
-        citas: List<Cita>
-    ): List<Horario> {
-        if (!esp.atiendeEn(fecha.dayOfWeek)) return emptyList()
-
-        val n = especialidad.bloquesPorSesion
-        val ocupados = bloquesOcupadosIndices(esp.id, fecha, citas)
-
-        return Horario.horasValidasParaSesion(n).filter { horario ->
-            val idx = Horario.indiceDe(horario.inicio)
-            idx >= 0 && (idx until idx + n).none { it in ocupados }
-        }
-    }
-
-    /**
-     * Devuelve los índices de bloques ocupados por citas no canceladas
-     * de un especialista en una fecha dada.
-     */
-    private fun bloquesOcupadosIndices(
-        especialistaId: Int,
-        fecha: LocalDate,
-        citas: List<Cita>
-    ): Set<Int> {
-        val ocupados = mutableSetOf<Int>()
-        citas
-            .filter {
-                it.especialista.id == especialistaId &&
-                    it.fecha == fecha &&
-                    it.estado != EstadoCita.CANCELADA
-            }
-            .forEach { cita ->
-                val inicioIdx = Horario.indiceDe(cita.hora)
-                if (inicioIdx >= 0) {
-                    for (i in inicioIdx until inicioIdx + cita.bloques) {
-                        ocupados.add(i)
-                    }
-                }
-            }
-        return ocupados
-    }
-
-    /**
-     * Calcula qué días del mes tienen al menos un bloque libre,
-     * para los indicadores del calendario.
-     */
-    private fun diasConDisponibilidadDelMes(
+    private fun diasDeAtencionDelMes(
         mes: YearMonth,
-        especialidad: Especialidad?,
         especialista: Especialista?,
-        citas: List<Cita>
+        especialistasFiltrados: List<Especialista>
     ): Set<LocalDate> {
         val hoy = LocalDate.now()
-        val candidatos = if (especialista != null) listOf(especialista) else todosLosEspecialistas
-        val result = mutableSetOf<LocalDate>()
-
-        for (day in 1..mes.lengthOfMonth()) {
-            val fecha = mes.atDay(day)
-            if (fecha.isBefore(hoy)) continue
-
-            val hayDisponibilidad = candidatos.any { esp ->
-                val espOk = especialidad == null || especialidad in esp.especialidades
-                if (!espOk) return@any false
-                val efectiva = especialidad ?: esp.especialidades.firstOrNull() ?: return@any false
-                bloquesDisponiblesDe(esp, efectiva, fecha, citas).isNotEmpty()
-            }
-            if (hayDisponibilidad) result.add(fecha)
-        }
-        return result
+        val diasAtencion = especialista?.diasAtencion
+            ?: especialistasFiltrados.flatMapTo(mutableSetOf()) { it.diasAtencion }
+        return (1..mes.lengthOfMonth())
+            .map { mes.atDay(it) }
+            .filterTo(mutableSetOf()) { !it.isBefore(hoy) && it.dayOfWeek in diasAtencion }
     }
+
+    /** Traduce un [ApiResultado] de error a un mensaje en español. */
+    private fun mensajeDeError(resultado: ApiResultado<*>, porDefecto: String): String =
+        when (resultado) {
+            is ApiResultado.ErrorApi -> resultado.message
+            is ApiResultado.ErrorRed -> "Sin conexión. Revisa tu red."
+            ApiResultado.SesionExpirada -> "Tu sesión expiró. Inicia sesión nuevamente."
+            else -> porDefecto
+        }
 }

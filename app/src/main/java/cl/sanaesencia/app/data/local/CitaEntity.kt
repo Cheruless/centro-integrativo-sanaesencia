@@ -1,7 +1,6 @@
 package cl.sanaesencia.app.data.local
 
 import androidx.room.Entity
-import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
 import cl.sanaesencia.app.domain.model.Especialidad
 import cl.sanaesencia.app.domain.model.EstadoCita
@@ -9,33 +8,20 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /**
- * Entidad Room para citas. Guarda los ids de especialista y paciente
- * como Foreign Keys en vez de objetos anidados.
+ * Entidad Room para la caché offline de citas. Guarda los datos
+ * denormalizados (sin foreign keys) para poder mostrarlas sin red.
  */
-@Entity(
-    tableName = "citas",
-    foreignKeys = [
-        ForeignKey(
-            entity = cl.sanaesencia.app.domain.model.Especialista::class,
-            parentColumns = ["id"],
-            childColumns = ["especialistaId"]
-        ),
-        ForeignKey(
-            entity = cl.sanaesencia.app.domain.model.Paciente::class,
-            parentColumns = ["id"],
-            childColumns = ["pacienteId"]
-        )
-    ]
-)
+@Entity(tableName = "citas")
 data class CitaEntity(
-    @PrimaryKey(autoGenerate = true)
-    val id: Int = 0,
+    @PrimaryKey val id: String,
     val fecha: LocalDate,
     val hora: LocalTime,
+    val horaFin: LocalTime,
+    val duracionMinutos: Int,
     val especialidad: Especialidad,
-    val precio: Double,
+    val especialistaId: String,
+    val especialistaNombre: String,
+    val precio: Long,
     val notas: String? = null,
-    val especialistaId: Int,
-    val pacienteId: Int,
     val estado: EstadoCita = EstadoCita.PENDIENTE
 )
