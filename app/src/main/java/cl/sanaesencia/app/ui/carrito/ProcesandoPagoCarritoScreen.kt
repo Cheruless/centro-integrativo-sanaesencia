@@ -1,9 +1,8 @@
 package cl.sanaesencia.app.ui.carrito
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -11,15 +10,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import cl.sanaesencia.app.R
 import cl.sanaesencia.app.data.ServiceLocator
+import cl.sanaesencia.app.domain.ApiResultado
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Pantalla de procesamiento de pago del carrito (mock MVP).
- * Simula 3 segundos, descuenta stock y vacía el carrito.
- * Patrón: Transacción (stock + carrito) + Observer (Flow notifica vaciado).
+ * Pantalla de pago del carrito contra el backend. Llama a
+ * comprarProductos() y muestra éxito (animación Lottie) o el
+ * error devuelto. Al confirmar, navega fuera con onPagoCompletado.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,21 +33,38 @@ fun ProcesandoPagoCarritoScreen(
 ) {
     var estado by remember { mutableStateOf("procesando") } // procesando, exito, error
     var mensajeError by remember { mutableStateOf("") }
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
     BackHandler(enabled = estado == "procesando") { /* no-op */ }
 
     LaunchedEffect(Unit) {
-        delay(3_000)
-        val exito = withContext(Dispatchers.IO) {
+        val resultado = withContext(Dispatchers.IO) {
             ServiceLocator.carritoRepository.comprarProductos()
         }
-        estado = if (exito) "exito" else "error"
-        if (!exito) {
-            mensajeError = "No hay stock suficiente para completar la compra."
-        }
-        if (exito) {
-            delay(1_500)
-            onPagoCompletado()
+        when (resultado) {
+            is ApiResultado.Exito -> {
+                estado = "exito"
+                delay(1_500)
+                onPagoCompletado()
+            }
+            is ApiResultado.ErrorApi -> {
+                mensajeError = if (resultado.code == "STOCK_INSUFICIENTE") {
+                    "No hay stock suficiente para completar la compra."
+                } else {
+                    val detalles = resultado.details
+                    if (detalles.isNullOrBlank()) resultado.message
+                    else "${resultado.message}. $detalles"
+                }
+                estado = "error"
+            }
+            is ApiResultado.ErrorRed -> {
+                mensajeError = "Sin conexión. Revisa tu red."
+                estado = "error"
+            }
+            ApiResultado.SesionExpirada -> {
+                mensajeError = "Tu sesión expiró. Inicia sesión nuevamente."
+                estado = "error"
+            }
         }
     }
 
@@ -82,16 +104,18 @@ fun ProcesandoPagoCarritoScreen(
                     }
                 }
                 "exito" -> {
+                    val composicion by rememberLottieComposition(
+                        LottieCompositionSpec.RawRes(R.raw.success_check)
+                    )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.padding(32.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(80.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                        LottieAnimation(
+                            composition = composicion,
+                            iterations = LottieConstants.IterateForever,
+                            modifier = Modifier.size(120.dp)
                         )
                         Text(
                             text = "¡Compra realizada con éxito!",
@@ -125,7 +149,7 @@ fun ProcesandoPagoCarritoScreen(
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center
                         )
-                        Button(onClick = onPagoCompletado) {
+                        Button(onClick = { backDispatcher?.onBackPressed() }) {
                             Text("Volver al carrito")
                         }
                     }

@@ -23,7 +23,7 @@ sealed class Screen(
     object Perfil : Screen("perfil", "Mi Perfil", Icons.Default.Person)
 
     object AgendarPaso1 : Screen("agendar_paso1?especialistaId={especialistaId}", "Seleccionar Especialidad") {
-        fun createRoute(especialistaId: Int? = null): String =
+        fun createRoute(especialistaId: String? = null): String =
             if (especialistaId != null) "agendar_paso1?especialistaId=$especialistaId"
             else "agendar_paso1"
     }
@@ -33,7 +33,7 @@ sealed class Screen(
     object AgendarPaso3 : Screen("agendar_paso3", "Confirmar Cita")
 
     object ProcesandoPago : Screen("procesando_pago/{citaId}", "Procesando pago") {
-        fun createRoute(citaId: Int) = "procesando_pago/$citaId"
+        fun createRoute(citaId: String) = "procesando_pago/$citaId"
     }
 
     object ProcesandoPagoCarrito : Screen("procesando_pago_carrito", "Procesando pago")

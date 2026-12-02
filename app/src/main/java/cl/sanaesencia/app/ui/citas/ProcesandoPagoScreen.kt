@@ -23,7 +23,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun ProcesandoPagoScreen(
     viewModel: CitaViewModel,
-    citaId: Int,
+    citaId: String,
     onPagoCompletado: () -> Unit = {}
 ) {
     val pagoState by viewModel.pagoState.collectAsState()

@@ -18,25 +18,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import cl.sanaesencia.app.data.ServiceLocator
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cl.sanaesencia.app.domain.model.Paciente
 import cl.sanaesencia.app.ui.components.RutVisualTransformation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.security.MessageDigest
-
-/** Genera hash SHA-256 de la contraseña para almacenarla de forma segura. */
-fun hashPassword(password: String): String =
-    MessageDigest.getInstance("SHA-256")
-        .digest(password.toByteArray())
-        .joinToString("") { "%02x".format(it) }
 
 @Composable
 fun AuthScreen(
-    onLoginSuccess: () -> Unit
+    onLoginSuccess: () -> Unit,
+    viewModel: AuthViewModel = viewModel()
 ) {
-    val coroutineScope = rememberCoroutineScope()
+    val uiState by viewModel.uiState.collectAsState()
     var isLoginMode by remember { mutableStateOf(true) }
 
     // Login
@@ -63,7 +54,16 @@ fun AuthScreen(
     var diaNacimiento by remember { mutableStateOf("") }
 
     var errorMensaje by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+
+    // Navega a Home cuando el login o registro termina bien
+    LaunchedEffect(uiState.navegadoAHome) {
+        if (uiState.navegadoAHome) {
+            onLoginSuccess()
+            viewModel.navegacionCompletada()
+        }
+    }
+
+    val errorMostrado = uiState.mensajeError ?: errorMensaje
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -125,6 +125,7 @@ fun AuthScreen(
                     onClick = {
                         isLoginMode = true
                         errorMensaje = null
+                        viewModel.limpiarError()
                     },
                     modifier = Modifier.padding(vertical = 12.dp),
                     text = { Text("Iniciar Sesión", fontWeight = FontWeight.Bold) }
@@ -134,6 +135,7 @@ fun AuthScreen(
                     onClick = {
                         isLoginMode = false
                         errorMensaje = null
+                        viewModel.limpiarError()
                     },
                     modifier = Modifier.padding(vertical = 12.dp),
                     text = { Text("Registrarse", fontWeight = FontWeight.Bold) }
@@ -143,14 +145,14 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // Error
-            if (errorMensaje != null) {
+            if (errorMostrado != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Text(
-                        text = errorMensaje!!,
+                        text = errorMostrado!!,
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.bodyMedium
@@ -191,6 +193,7 @@ fun AuthScreen(
             Button(
                 onClick = {
                     errorMensaje = null
+                    viewModel.limpiarError()
                     if (isLoginMode) {
                         // Validar login
                         if (rutLogin.isBlank()) {
@@ -205,32 +208,8 @@ fun AuthScreen(
                             errorMensaje = "Ingresa tu contraseña"
                             return@Button
                         }
-                        isLoading = true
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val paciente = ServiceLocator.pacienteRepository.getPacienteByRun(rutLogin)
-                            if (paciente == null) {
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    errorMensaje = "RUT no registrado."
-                                }
-                            } else if (paciente.runDv != dvLogin) {
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    errorMensaje = "Dígito verificador incorrecto."
-                                }
-                            } else if (paciente.passwordHash.isNotEmpty() && paciente.passwordHash != hashPassword(passwordLogin)) {
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    errorMensaje = "Contraseña incorrecta."
-                                }
-                            } else {
-                                ServiceLocator.pacienteRepository.setPacienteActual(paciente.id)
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    onLoginSuccess()
-                                }
-                            }
-                        }
+                        val (run, runDv) = Paciente.parseRut("$rutLogin-$dvLogin")
+                        viewModel.login(run, runDv, passwordLogin)
                     } else {
                         // Validar registro
                         if (primerNombre.isBlank() || apellidoPaterno.isBlank() || apellidoMaterno.isBlank()) {
@@ -267,49 +246,30 @@ fun AuthScreen(
                             return@Button
                         }
 
-                        isLoading = true
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val existente = ServiceLocator.pacienteRepository.getPacienteByRun(runRegister)
-                            if (existente != null) {
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    errorMensaje = "Este RUT ya está registrado."
-                                }
-                            } else {
-                                val fecha = "%04d-%02d-%02d".format(anioInt, mesInt, diaInt)
-                                val paciente = Paciente(
-                                    id = 0,
-                                    run = runRegister,
-                                    runDv = dvRegister,
-                                    primerNombre = primerNombre.trim(),
-                                    segundoNombre = segundoNombre.trim().ifBlank { null },
-                                    apellidoPaterno = apellidoPaterno.trim(),
-                                    apellidoMaterno = apellidoMaterno.trim(),
-                                    email = emailRegister.trim(),
-                                    telefono = telefonoRegister,
-                                    fechaNacimiento = fecha,
-                                    passwordHash = hashPassword(passwordRegister)
-                                )
-                                ServiceLocator.pacienteRepository.updatePaciente(paciente)
-                                val registrado = ServiceLocator.pacienteRepository.getPacienteByRun(runRegister)
-                                if (registrado != null) {
-                                    ServiceLocator.pacienteRepository.setPacienteActual(registrado.id)
-                                }
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    onLoginSuccess()
-                                }
-                            }
-                        }
+                        val (run, runDv) = Paciente.parseRut("$runRegister-$dvRegister")
+                        val fecha = "%04d-%02d-%02d".format(anioInt, mesInt, diaInt)
+                        viewModel.registrar(
+                            run = run,
+                            runDv = runDv,
+                            email = emailRegister.trim(),
+                            password = passwordRegister,
+                            primerNombre = primerNombre.trim(),
+                            segundoNombre = segundoNombre.trim().ifBlank { null },
+                            apellidoPaterno = apellidoPaterno.trim(),
+                            apellidoMaterno = apellidoMaterno.trim(),
+                            telefono = formatearTelefono(telefonoRegister),
+                            fechaNacimiento = fecha,
+                            direccion = null
+                        )
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
-                enabled = !isLoading
+                enabled = !uiState.cargando
             ) {
-                if (isLoading) {
+                if (uiState.cargando) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
                         color = MaterialTheme.colorScheme.onPrimary
@@ -630,6 +590,13 @@ private fun RegisterForm(
             }
         }
     )
+}
+
+/** Da formato chileno al teléfono: "912345678" → "+56 9 1234 5678". */
+private fun formatearTelefono(telefono: String): String {
+    val digitos = telefono.filter(Char::isDigit)
+    if (digitos.length != 9) return telefono
+    return "+56 ${digitos[0]} ${digitos.substring(1, 5)} ${digitos.substring(5, 9)}"
 }
 
 /** Valida si una fecha es real (evita 29 feb en año no bisiesto, 30 feb, etc.). */

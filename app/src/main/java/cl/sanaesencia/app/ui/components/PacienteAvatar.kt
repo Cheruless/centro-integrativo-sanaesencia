@@ -15,23 +15,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import coil.compose.AsyncImage
 import cl.sanaesencia.app.domain.model.Paciente
 
 /**
- * Avatar reutilizable del paciente. Muestra la foto de perfil si existe,
- * o las iniciales del nombre como fallback. Se usa en Home, drawer y Perfil.
- * Patrón: Composable reutilizable + Single Source of Truth (lee de Paciente).
+ * Avatar reutilizable del paciente. Muestra la foto de perfil (URL
+ * https en Supabase) si existe, o las iniciales del nombre como
+ * fallback. Se usa en Home, drawer y Perfil.
  */
 @Composable
 fun PacienteAvatar(
-    paciente: Paciente?,
+    paciente: Paciente? = null,
     size: Dp = 56.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fotoUrl: String? = paciente?.fotoUrl
 ) {
-    val fotoUri = paciente?.fotoUri
-
     Box(
         modifier = modifier
             .size(size)
@@ -39,9 +37,9 @@ fun PacienteAvatar(
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center
     ) {
-        if (fotoUri != null) {
+        if (fotoUrl != null) {
             AsyncImage(
-                model = fotoUri.toUri(),
+                model = fotoUrl,
                 contentDescription = "Foto de perfil",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop

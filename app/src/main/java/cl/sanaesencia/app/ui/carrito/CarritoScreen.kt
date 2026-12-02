@@ -1,23 +1,36 @@
 package cl.sanaesencia.app.ui.carrito
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.sanaesencia.app.data.ServiceLocator
-import kotlinx.coroutines.Dispatchers
+import cl.sanaesencia.app.domain.ApiResultado
+import cl.sanaesencia.app.util.aCLP
+import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
+/**
+ * Carrito de compras del paciente. Muestra el StateFlow del
+ * CarritoRepository y permite cambiar cantidades, eliminar
+ * ítems y proceder al pago.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CarritoScreen(
@@ -25,13 +38,22 @@ fun CarritoScreen(
     onProcederPagoClick: () -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val carritoItems by ServiceLocator.carritoRepository.obtenerCarritoFlow().collectAsState(initial = emptyList())
+    val snackbarHostState = remember { SnackbarHostState() }
+    val carritoItems by ServiceLocator.carritoRepository.carrito.collectAsState()
+
+    LaunchedEffect(Unit) {
+        val resultado = ServiceLocator.carritoRepository.refrescarCarrito()
+        if (!resultado.esExito) {
+            snackbarHostState.showSnackbar(mensajeErrorDe(resultado))
+        }
+    }
 
     val total = remember(carritoItems) {
-        carritoItems.sumOf { it.precio * it.cantidad }
+        carritoItems.sumOf { it.subtotal }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Carrito de Compras") },
@@ -64,7 +86,7 @@ fun CarritoScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "$ ${total.toInt()}",
+                                text = total.aCLP(),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -126,9 +148,33 @@ fun CarritoScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (item.imagenUrl != null) {
+                                    AsyncImage(
+                                        model = item.imagenUrl,
+                                        contentDescription = item.nombreProducto,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Image,
+                                        contentDescription = item.nombreProducto,
+                                        modifier = Modifier.size(28.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -139,22 +185,62 @@ fun CarritoScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Cantidad: ${item.cantidad}",
+                                    text = "${item.precioUnitario.aCLP()} c/u",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = "$ ${(item.precio * item.cantidad).toInt()}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                val r = ServiceLocator.carritoRepository
+                                                    .cambiarCantidad(item.id, item.cantidad - 1)
+                                                if (!r.esExito) {
+                                                    snackbarHostState.showSnackbar(mensajeErrorDe(r))
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Restar")
+                                    }
+                                    Text(
+                                        text = item.cantidad.toString(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                val r = ServiceLocator.carritoRepository
+                                                    .cambiarCantidad(item.id, item.cantidad + 1)
+                                                if (!r.esExito) {
+                                                    snackbarHostState.showSnackbar(mensajeErrorDe(r))
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Sumar")
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = item.subtotal.aCLP(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
 
                             IconButton(
                                 onClick = {
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        ServiceLocator.carritoRepository.eliminarItem(item)
+                                    coroutineScope.launch {
+                                        val r = ServiceLocator.carritoRepository.eliminarPorId(item.id)
+                                        if (!r.esExito) {
+                                            snackbarHostState.showSnackbar(mensajeErrorDe(r))
+                                        }
                                     }
                                 }
                             ) {
@@ -170,4 +256,12 @@ fun CarritoScreen(
             }
         }
     }
+}
+
+/** Traduce un ApiResultado fallido a un mensaje breve en español. */
+private fun mensajeErrorDe(resultado: ApiResultado<*>): String = when (resultado) {
+    is ApiResultado.ErrorApi -> resultado.details ?: resultado.message
+    is ApiResultado.ErrorRed -> "Sin conexión. Revisa tu red."
+    ApiResultado.SesionExpirada -> "Tu sesión expiró. Inicia sesión nuevamente."
+    is ApiResultado.Exito -> ""
 }
