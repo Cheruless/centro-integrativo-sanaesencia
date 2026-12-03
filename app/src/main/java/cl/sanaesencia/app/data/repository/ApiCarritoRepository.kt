@@ -26,7 +26,7 @@ class ApiCarritoRepository(
     private val imagenes = mutableMapOf<String, String>()
 
     /** Registra la URL de imagen de un producto al listar el catálogo. */
-    fun registrarImagen(productoId: String, imagenUrl: String?) {
+    override fun registrarImagen(productoId: String, imagenUrl: String?) {
         if (imagenUrl != null) imagenes[productoId] = imagenUrl
     }
 
