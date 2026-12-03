@@ -1,0 +1,14 @@
+# URLs de los microservicios (copiar a local.properties y ajustar).
+#
+# Según dónde pruebes la app:
+#   - Teléfono físico en tu misma red WiFi (caso de esta demo):
+#       usa la IP privada (LAN) de la PC. Se ve con: ip -4 addr  (Linux) / ipconfig  (Windows)
+#       Ejemplo: http://192.168.1.91:8081/
+#   - PC (curl, tests): http://localhost:8081/
+#   - Emulador Android: http://10.0.2.2:8081/  (10.0.2.2 es el alias del host)
+#
+# La IP LAN puede cambiar si el router renueva el DHCP.
+
+AUTH_URL=http://192.168.1.91:8081/
+CLINICA_URL=http://192.168.1.91:8082/
+TIENDA_URL=http://192.168.1.91:8083/

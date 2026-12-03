@@ -1,18 +1,26 @@
 package cl.sanaesencia.app.domain.repository
 
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.Paciente
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Contrato para la gestión del perfil del paciente.
- * El MVP maneja un único paciente activo por sesión.
+ * El perfil se consulta y actualiza contra auth-service.
  */
 interface PacienteRepository {
-    /** Devuelve el paciente activo de la sesión. */
-    fun getPacienteActual(): Paciente
-    /** Busca un paciente por su run (sin puntos). */
-    fun getPacienteByRun(run: String): Paciente?
-    /** Actualiza o inserta los datos del paciente. */
-    fun updatePaciente(paciente: Paciente)
-    /** Establece el paciente activo por su id. */
-    suspend fun setPacienteActual(id: Int)
+    /** Snapshot local del paciente (para UI offline básica). */
+    val pacienteActual: StateFlow<Paciente?>
+
+    /** Descarga el perfil desde el backend. */
+    suspend fun refrescarPerfil(): ApiResultado<Paciente>
+
+    /** Actualiza los datos editables del perfil. */
+    suspend fun actualizarPerfil(paciente: Paciente): ApiResultado<Paciente>
+
+    /** Sube la foto de perfil y devuelve la URL pública. */
+    suspend fun subirFoto(bytes: ByteArray, nombreArchivo: String): ApiResultado<String>
+
+    /** Elimina la foto de perfil del backend. */
+    suspend fun eliminarFoto(): ApiResultado<Unit>
 }

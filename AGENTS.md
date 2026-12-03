@@ -17,29 +17,37 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 ## Arquitectura
 
 ```
-domain/model/       → Entidades Kotlin. La mayoría ANOTADAS con @Entity (son entidades Room directamente).
-domain/repository/  → Interfaces (contratos).
-data/local/         → DAOs, Converters, SanaesenciaDatabase, SeedCallback, CitaEntity, SesionEntity.
-data/repository/    → Room*Repository (implementan interfaces con DAOs).
+domain/             → Modelos, ApiResultado y contratos (repositorios).
+data/remote/        → Retrofit, DTOs, mappers, TokenStore (JWT), EspecialidadCatalogo.
+data/local/         → Room SOLO para la caché offline de citas (CitaEntity, CitaDao).
+data/repository/    → Api*Repository (implementan los contratos contra el backend).
 data/ServiceLocator.kt → Inyección de dependencias (singleton, sin Hilt).
 ui/*                → Pantallas Compose + ViewModels.
 ```
 
+La app es **API-first**: los datos viven en los microservicios (`sanaesencia-backend-java`).
+Solo las citas se guardan en Room para verlas sin conexión.
 **No usar Hilt/Koin.** Todo se inyecta vía `ServiceLocator`.
 
 ## Room — detalles críticos
 
-- **Modelos dominio = entidades Room**, salvo `CitaEntity` (usa FKs a `Especialista` y `Paciente`).
-- **`Converters.kt`** es obligatorio para `LocalDate`, `LocalTime`, `Especialidad` (enum), `List<Especialidad>`, `Set<DayOfWeek>`, `EstadoCita`. Si se agrega un tipo complejo nuevo, agregar su converter.
-- **`SeedCallback`** solo inserta datos en `onCreate` (primera creación). NO usar `fallbackToDestructiveMigration` — destruye los datos sembrados.
-- `exportSchema = false` — no hay migraciones. Si cambia el schema, subir versión y crear migración manual o limpiar BD.
-- Los DAOs usan `val` (no `fun`) para exponerse: `abstract val productoDao: ProductoDao`.
+- **Solo `CitaEntity`** (caché de citas, denormalizada, sin foreign keys).
+- **`Converters.kt`** es obligatorio para `LocalDate`, `LocalTime`, `Especialidad`, `EstadoCita`.
+- Se usa `fallbackToDestructiveMigration()`: los datos de demo viven en el backend, no localmente.
+- `exportSchema = false`. Si cambia el schema, subir la versión de la BD.
 
 ## Modelo Paciente — RUT
 
 - El RUT se guarda como **`run: String`** (solo dígitos, sin puntos) + **`runDv: String`** (1 carácter: dígito o K).
 - NO usar un campo `rut` unificado. Helpers en `Paciente.formatearRut()` / `Paciente.parseRut()`.
-- Contraseña: hash SHA-256 en `passwordHash`. Nunca texto plano.
+- La contraseña NUNCA se guarda localmente: el login va contra `auth-service` (BCrypt + JWT).
+
+## Red
+
+- URLs de los servicios en `local.properties` (`AUTH_URL`, `CLINICA_URL`, `TIENDA_URL`) → `BuildConfig`.
+- **Teléfono físico en la misma red WiFi (demo actual):** IP privada (LAN) de la PC, ej. `http://192.168.1.91:8081/`. Ver `ip -4 addr` (puede cambiar con DHCP).
+- PC (curl/tests): `http://localhost:8081/`. Emulador Android: `http://10.0.2.2:8081/` (alias del host).
+- Tokens JWT en `TokenStore` (DataStore). `AuthInterceptor` agrega el Bearer; `TokenAuthenticator` refresca en 401.
 
 ## Formato UI
 

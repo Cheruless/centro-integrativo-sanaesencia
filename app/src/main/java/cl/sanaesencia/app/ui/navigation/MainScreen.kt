@@ -28,7 +28,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import cl.sanaesencia.app.data.ServiceLocator
-import cl.sanaesencia.app.domain.model.Paciente
 import cl.sanaesencia.app.ui.components.PacienteAvatar
 import cl.sanaesencia.app.ui.auth.AuthScreen
 import cl.sanaesencia.app.ui.carrito.CarritoScreen
@@ -60,13 +59,38 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    var paciente by remember { mutableStateOf<Paciente?>(null) }
-    LaunchedEffect(currentRoute, drawerState.isOpen) {
+    val paciente by ServiceLocator.pacienteRepository.pacienteActual.collectAsState()
+    LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
-            withContext(Dispatchers.IO) {
-                paciente = ServiceLocator.pacienteRepository.getPacienteActual()
+            ServiceLocator.pacienteRepository.refrescarPerfil()
+        }
+    }
+
+    // Si la sesión termina, vuelve a la pantalla de autenticación.
+    // El valor real de la sesión se carga de inmediato para no abrir el menú sin login.
+    val haySesion by produceState(initialValue = true) {
+        value = ServiceLocator.tokenStore.haySesion()
+        ServiceLocator.authRepository.haySesion.collect { value = it }
+    }
+    val esPantallaAuth = currentRoute == Screen.Auth.route
+
+    // Guard de navegación: sin sesión no se puede estar en rutas protegidas.
+    LaunchedEffect(haySesion, currentRoute) {
+        if (!haySesion && currentRoute != null && !esPantallaAuth) {
+            drawerState.close()
+            navController.navigate(Screen.Auth.route) {
+                popUpTo(0) { inclusive = true }
             }
+        }
+    }
+    LaunchedEffect(Unit) {
+        ServiceLocator.authRepository.sesionExpirada.collect {
+            navController.navigate(Screen.Auth.route) {
+                popUpTo(0) { inclusive = true }
+            }
+            snackbarHostState.showSnackbar("Tu sesión expiró. Inicia sesión nuevamente.")
         }
     }
 
@@ -94,6 +118,8 @@ fun MainScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        // En login no se puede abrir el menú lateral (ni por gesto ni por botón).
+        gesturesEnabled = !esPantallaAuth && haySesion,
         drawerContent = {
             ModalDrawerSheet {
                 Spacer(modifier = Modifier.height(24.dp))
@@ -149,6 +175,7 @@ fun MainScreen(
         }
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showBottomBar) {
                     NavigationBar {
@@ -225,13 +252,13 @@ fun MainScreen(
                     route = Screen.AgendarPaso1.route,
                     arguments = listOf(
                         navArgument("especialistaId") {
-                            type = NavType.IntType
-                            defaultValue = -1
+                            type = NavType.StringType
+                            defaultValue = ""
                         }
                     )
                 ) { backStackEntry ->
                     val especialistaId = backStackEntry.arguments
-                        ?.getInt("especialistaId")?.takeIf { it != -1 }
+                        ?.getString("especialistaId")?.takeIf { it.isNotBlank() }
                     AgendarPaso1Screen(
                         viewModel = citaViewModel,
                         onVolverClick = { navController.popBackStack() },
@@ -276,10 +303,10 @@ fun MainScreen(
                 composable(
                     route = Screen.ProcesandoPago.route,
                     arguments = listOf(
-                        navArgument("citaId") { type = NavType.IntType }
+                        navArgument("citaId") { type = NavType.StringType }
                     )
                 ) { backStackEntry ->
-                    val citaId = backStackEntry.arguments?.getInt("citaId") ?: return@composable
+                    val citaId = backStackEntry.arguments?.getString("citaId") ?: return@composable
                     ProcesandoPagoScreen(
                         viewModel = citaViewModel,
                         citaId = citaId,

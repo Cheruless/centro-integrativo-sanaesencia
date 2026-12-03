@@ -1,25 +1,34 @@
 package cl.sanaesencia.app.data.local
 
+import android.content.Context
 import androidx.room.Database
+import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
-import cl.sanaesencia.app.domain.model.Especialista
-import cl.sanaesencia.app.domain.model.ItemCarrito
-import cl.sanaesencia.app.domain.model.Paciente
-import cl.sanaesencia.app.domain.model.Producto
 
+/**
+ * Base de datos local. Solo conserva la caché de citas para
+ * poder consultarlas sin conexión. Los demás datos viven en el backend.
+ */
 @Database(
-    entities = [Especialista::class, Producto::class, Paciente::class, CitaEntity::class, ItemCarrito::class, SesionEntity::class],
-    version = 3,
+    entities = [CitaEntity::class],
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class SanaesenciaDatabase : RoomDatabase() {
 
-    abstract val especialistaDao: EspecialistaDao
-    abstract val productoDao: ProductoDao
-    abstract val pacienteDao: PacienteDao
     abstract val citaDao: CitaDao
-    abstract val sesionDao: SesionDao
-    abstract val carritoDao: CarritoDao
+
+    companion object {
+        /** Crea la instancia de la base (destructiva: los datos demo ya no aplican). */
+        fun crear(context: Context): SanaesenciaDatabase =
+            Room.databaseBuilder(
+                context.applicationContext,
+                SanaesenciaDatabase::class.java,
+                "sanaesencia.db"
+            )
+                .fallbackToDestructiveMigration()
+                .build()
+    }
 }

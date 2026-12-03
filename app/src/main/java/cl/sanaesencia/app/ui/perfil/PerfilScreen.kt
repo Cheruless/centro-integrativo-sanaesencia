@@ -4,13 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.location.Geocoder
 import android.location.LocationManager
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -35,71 +32,53 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import cl.sanaesencia.app.data.ServiceLocator
+import cl.sanaesencia.app.domain.ApiResultado
 import cl.sanaesencia.app.domain.model.Paciente
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.util.Locale
-import androidx.core.net.toUri
 
-private fun guardarBitmapEnAlmacenamientoInterno(context: Context, bitmap: Bitmap, pacienteId: Int): Uri? {
-    return try {
-        val directory = File(context.filesDir, "profile_images")
-        if (!directory.exists()) {
-            directory.mkdirs()
-        }
-        val file = File(directory, "paciente_${pacienteId}_profile.jpg")
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        }
-        Uri.fromFile(file)
-    } catch (e: Exception) {
-        e.printStackTrace()
-        null
+/** Comprime un bitmap a JPEG (máx ~1024 px, calidad 80) para subirlo al backend. */
+private fun comprimirBitmap(bitmap: Bitmap, maxLado: Int = 1024, calidad: Int = 80): ByteArray {
+    val escala = minOf(1f, maxLado.toFloat() / maxOf(bitmap.width, bitmap.height))
+    val listo = if (escala < 1f) {
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * escala).toInt(),
+            (bitmap.height * escala).toInt(),
+            true
+        )
+    } else {
+        bitmap
     }
+    val salida = ByteArrayOutputStream()
+    listo.compress(Bitmap.CompressFormat.JPEG, calidad, salida)
+    return salida.toByteArray()
 }
 
-private fun guardarUriEnAlmacenamientoInterno(context: Context, sourceUri: Uri, pacienteId: Int): Uri? {
-    return try {
-        val inputStream = context.contentResolver.openInputStream(sourceUri) ?: return null
-        val directory = File(context.filesDir, "profile_images")
-        if (!directory.exists()) {
-            directory.mkdirs()
-        }
-        val file = File(directory, "paciente_${pacienteId}_profile.jpg")
-        FileOutputStream(file).use { output ->
-            inputStream.copyTo(output)
-        }
-        inputStream.close()
-        Uri.fromFile(file)
-    } catch (e: Exception) {
-        e.printStackTrace()
-        null
-    }
+/** Decodifica una Uri de contenido a bitmap. Devuelve null si no se puede leer. */
+private fun cargarBitmapDesdeUri(context: Context, uri: Uri): Bitmap? = try {
+    val source = ImageDecoder.createSource(context.contentResolver, uri)
+    ImageDecoder.decodeBitmap(source)
+} catch (e: Exception) {
+    null
 }
 
-private fun cargarBitmapDesdeUri(context: Context, uriStr: String?): Bitmap? {
-    if (uriStr.isNullOrBlank()) return null
-    return try {
-        val uri = uriStr.toUri()
-        val source = ImageDecoder.createSource(context.contentResolver, uri)
-        ImageDecoder.decodeBitmap(source)
-    } catch (e: Exception) {
-        try {
-            val path = uriStr.toUri().path
-            if (path != null && File(path).exists()) {
-                BitmapFactory.decodeFile(path)
-            } else {
-                null
-            }
-        } catch (e2: Exception) {
-            null
-        }
-    }
+/** Traduce un ApiResultado fallido a un mensaje breve en español. */
+private fun mensajeDeError(resultado: ApiResultado<*>): String = when (resultado) {
+    is ApiResultado.ErrorApi -> resultado.details ?: resultado.message
+    is ApiResultado.ErrorRed -> "Sin conexión. Revisa tu red."
+    ApiResultado.SesionExpirada -> "Tu sesión expiró. Inicia sesión nuevamente."
+    is ApiResultado.Exito -> ""
 }
 
+/**
+ * Perfil del paciente. Carga y edita los datos con PacienteRepository
+ * y sube/elimina la foto de perfil (comprimida a JPEG) contra el backend.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PerfilScreen(
@@ -107,17 +86,44 @@ fun PerfilScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var pacienteId by remember { mutableStateOf(0) }
+    val paciente by ServiceLocator.pacienteRepository.pacienteActual.collectAsState()
     var nombre by remember { mutableStateOf("") }
     var run by remember { mutableStateOf("") }
     var runDv by remember { mutableStateOf("") }
     var correo by remember { mutableStateOf("") }
     var telefono by remember { mutableStateOf("") }
     var direccion by remember { mutableStateOf("") }
-    var fotoUriStr by remember { mutableStateOf<String?>(null) }
     var bitmapPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var subiendoFoto by remember { mutableStateOf(false) }
     var mensajeExito by remember { mutableStateOf<String?>(null) }
+    var mensajeError by remember { mutableStateOf<String?>(null) }
     var isLocating by remember { mutableStateOf(false) }
+
+    fun rellenarFormulario(p: Paciente) {
+        nombre = p.nombreCompleto
+        run = p.run
+        runDv = p.runDv
+        correo = p.email
+        telefono = p.telefono
+        direccion = p.direccion ?: ""
+    }
+
+    suspend fun subirNuevaFoto(bitmap: Bitmap) {
+        bitmapPreview = bitmap
+        subiendoFoto = true
+        mensajeExito = null
+        mensajeError = null
+        val bytes = withContext(Dispatchers.IO) { comprimirBitmap(bitmap) }
+        val idPaciente = ServiceLocator.pacienteRepository.pacienteActual.value?.id.orEmpty()
+        val resultado = ServiceLocator.pacienteRepository.subirFoto(bytes, "$idPaciente.jpg")
+        subiendoFoto = false
+        bitmapPreview = null
+        if (resultado is ApiResultado.Exito) {
+            mensajeExito = "Foto de perfil actualizada"
+        } else {
+            mensajeError = mensajeDeError(resultado)
+        }
+    }
 
     val fetchLocation = {
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -169,34 +175,12 @@ fun PerfilScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let { sourceUri ->
-            coroutineScope.launch(Dispatchers.IO) {
-                val savedUri = guardarUriEnAlmacenamientoInterno(context, sourceUri, pacienteId)
-                if (savedUri != null) {
-                    val bitmap = cargarBitmapDesdeUri(context, savedUri.toString())
-                    val pacienteActual = ServiceLocator.pacienteRepository.getPacienteActual()
-                    val partesNombre = nombre.trim().split("\\s+".toRegex())
-                    val primerNombre = partesNombre.getOrNull(0) ?: ""
-                    val segundoNombre = if (partesNombre.size > 3) partesNombre.getOrNull(1) else null
-                    val apellidoPaterno = if (partesNombre.size > 3) partesNombre.getOrNull(2) ?: "" else partesNombre.getOrNull(1) ?: ""
-                    val apellidoMaterno = if (partesNombre.size > 3) partesNombre.getOrNull(3) ?: "" else partesNombre.getOrNull(2) ?: ""
-
-                    val actualizado = pacienteActual.copy(
-                        id = pacienteId,
-                        primerNombre = primerNombre,
-                        segundoNombre = segundoNombre,
-                        apellidoPaterno = apellidoPaterno,
-                        apellidoMaterno = apellidoMaterno,
-                        email = correo,
-                        telefono = telefono,
-                        direccion = direccion,
-                        fotoUri = savedUri.toString()
-                    )
-                    ServiceLocator.pacienteRepository.updatePaciente(actualizado)
-
-                    withContext(Dispatchers.Main) {
-                        fotoUriStr = savedUri.toString()
-                        bitmapPreview = bitmap
-                    }
+            coroutineScope.launch {
+                val bitmap = withContext(Dispatchers.IO) { cargarBitmapDesdeUri(context, sourceUri) }
+                if (bitmap != null) {
+                    subirNuevaFoto(bitmap)
+                } else {
+                    mensajeError = "No se pudo leer la imagen seleccionada."
                 }
             }
         }
@@ -206,34 +190,7 @@ fun PerfilScreen(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
         bitmap?.let { capturedBitmap ->
-            coroutineScope.launch(Dispatchers.IO) {
-                val savedUri = guardarBitmapEnAlmacenamientoInterno(context, capturedBitmap, pacienteId)
-                val uriString = savedUri?.toString()
-                val pacienteActual = ServiceLocator.pacienteRepository.getPacienteActual()
-                val partesNombre = nombre.trim().split("\\s+".toRegex())
-                val primerNombre = partesNombre.getOrNull(0) ?: ""
-                val segundoNombre = if (partesNombre.size > 3) partesNombre.getOrNull(1) else null
-                val apellidoPaterno = if (partesNombre.size > 3) partesNombre.getOrNull(2) ?: "" else partesNombre.getOrNull(1) ?: ""
-                val apellidoMaterno = if (partesNombre.size > 3) partesNombre.getOrNull(3) ?: "" else partesNombre.getOrNull(2) ?: ""
-
-                val actualizado = pacienteActual.copy(
-                    id = pacienteId,
-                    primerNombre = primerNombre,
-                    segundoNombre = segundoNombre,
-                    apellidoPaterno = apellidoPaterno,
-                    apellidoMaterno = apellidoMaterno,
-                    email = correo,
-                    telefono = telefono,
-                    direccion = direccion,
-                    fotoUri = uriString
-                )
-                ServiceLocator.pacienteRepository.updatePaciente(actualizado)
-
-                withContext(Dispatchers.Main) {
-                    fotoUriStr = uriString
-                    bitmapPreview = capturedBitmap
-                }
-            }
+            coroutineScope.launch { subirNuevaFoto(capturedBitmap) }
         }
     }
 
@@ -246,21 +203,10 @@ fun PerfilScreen(
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val paciente = ServiceLocator.pacienteRepository.getPacienteActual()
-            pacienteId = paciente.id
-            nombre = paciente.nombreCompleto
-            run = paciente.run
-            runDv = paciente.runDv
-            correo = paciente.email
-            direccion = paciente.direccion ?: ""
-            telefono = paciente.telefono
-            fotoUriStr = paciente.fotoUri
-
-            val bitmap = cargarBitmapDesdeUri(context, paciente.fotoUri)
-            withContext(Dispatchers.Main) {
-                bitmapPreview = bitmap
-            }
+        ServiceLocator.pacienteRepository.pacienteActual.value?.let { rellenarFormulario(it) }
+        when (val resultado = ServiceLocator.pacienteRepository.refrescarPerfil()) {
+            is ApiResultado.Exito -> rellenarFormulario(resultado.datos)
+            else -> mensajeError = mensajeDeError(resultado)
         }
     }
 
@@ -292,10 +238,19 @@ fun PerfilScreen(
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
+                val fotoUrl = paciente?.fotoUrl
                 when {
                     bitmapPreview != null -> {
                         Image(
                             bitmap = bitmapPreview!!.asImageBitmap(),
+                            contentDescription = "Foto de perfil",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                    fotoUrl != null -> {
+                        AsyncImage(
+                            model = fotoUrl,
                             contentDescription = "Foto de perfil",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -309,6 +264,14 @@ fun PerfilScreen(
                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
+                }
+
+                if (subiendoFoto) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 3.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 Box(
@@ -343,10 +306,32 @@ fun PerfilScreen(
                 }
             }
 
-            TextButton(
-                onClick = { galleryLauncher.launch("image/*") }
-            ) {
-                Text("Seleccionar desde la galería")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { galleryLauncher.launch("image/*") },
+                    enabled = !subiendoFoto
+                ) {
+                    Text("Seleccionar desde la galería")
+                }
+                if (paciente?.fotoUrl != null || bitmapPreview != null) {
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                val resultado = ServiceLocator.pacienteRepository.eliminarFoto()
+                                if (resultado is ApiResultado.Exito) {
+                                    bitmapPreview = null
+                                    mensajeExito = "Foto de perfil eliminada"
+                                    mensajeError = null
+                                } else {
+                                    mensajeError = mensajeDeError(resultado)
+                                }
+                            }
+                        },
+                        enabled = !subiendoFoto
+                    ) {
+                        Text("Eliminar foto", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
 
             if (mensajeExito != null) {
@@ -358,6 +343,19 @@ fun PerfilScreen(
                         text = mensajeExito!!,
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            if (mensajeError != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        text = mensajeError!!,
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             }
@@ -425,28 +423,33 @@ fun PerfilScreen(
 
             Button(
                 onClick = {
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val pacienteActual = ServiceLocator.pacienteRepository.getPacienteActual()
-                        val partesNombre = nombre.trim().split("\\s+".toRegex())
-                        val primerNombre = partesNombre.getOrNull(0) ?: ""
-                        val segundoNombre = if (partesNombre.size > 3) partesNombre.getOrNull(1) else null
-                        val apellidoPaterno = if (partesNombre.size > 3) partesNombre.getOrNull(2) ?: "" else partesNombre.getOrNull(1) ?: ""
-                        val apellidoMaterno = if (partesNombre.size > 3) partesNombre.getOrNull(3) ?: "" else partesNombre.getOrNull(2) ?: ""
+                    coroutineScope.launch {
+                        val base = ServiceLocator.pacienteRepository.pacienteActual.value
+                        if (base == null) {
+                            mensajeError = "No se pudo cargar el perfil. Intenta nuevamente."
+                            return@launch
+                        }
+                        val partes = nombre.trim().split("\\s+".toRegex())
+                        val primerNombre = partes.getOrNull(0) ?: ""
+                        val segundoNombre = if (partes.size > 3) partes.getOrNull(1) else null
+                        val apellidoPaterno = if (partes.size > 3) partes.getOrNull(2).orEmpty() else partes.getOrNull(1).orEmpty()
+                        val apellidoMaterno = if (partes.size > 3) partes.getOrNull(3).orEmpty() else partes.getOrNull(2).orEmpty()
 
-                        val pacienteActualizado = pacienteActual.copy(
-                            id = pacienteId,
+                        val actualizado = base.copy(
                             primerNombre = primerNombre,
                             segundoNombre = segundoNombre,
                             apellidoPaterno = apellidoPaterno,
                             apellidoMaterno = apellidoMaterno,
                             email = correo,
                             telefono = telefono,
-                            direccion = direccion,
-                            fotoUri = fotoUriStr
+                            direccion = direccion
                         )
-                        ServiceLocator.pacienteRepository.updatePaciente(pacienteActualizado)
-                        withContext(Dispatchers.Main) {
+                        val resultado = ServiceLocator.pacienteRepository.actualizarPerfil(actualizado)
+                        if (resultado is ApiResultado.Exito) {
                             mensajeExito = "Cambios guardados exitosamente"
+                            mensajeError = null
+                        } else {
+                            mensajeError = mensajeDeError(resultado)
                         }
                     }
                 },

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cl.sanaesencia.app.domain.model.Cita
 import cl.sanaesencia.app.domain.model.EstadoCita
+import cl.sanaesencia.app.util.aCLP
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -295,7 +296,7 @@ fun CitaCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "${cita.especialista.nombreCompleto} (${cita.especialidad.displayName})",
+                    text = "${cita.especialistaNombre} (${cita.especialidad.displayName})",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -320,7 +321,7 @@ fun CitaCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Precio: $${cita.precio.toInt()}",
+                    text = "Precio: ${cita.precio.aCLP()}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
