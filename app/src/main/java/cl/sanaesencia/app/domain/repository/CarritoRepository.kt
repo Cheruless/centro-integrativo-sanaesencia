@@ -12,6 +12,9 @@ interface CarritoRepository {
     /** Items del carrito actual (se refresca con cada operación). */
     val carrito: StateFlow<List<ItemCarrito>>
 
+    /** Asocia una imagen de producto para mostrarla en el carrito. */
+    fun registrarImagen(productoId: String, imagenUrl: String?)
+
     /** Vuelve a pedir el carrito al backend. */
     suspend fun refrescarCarrito(): ApiResultado<Unit>
 

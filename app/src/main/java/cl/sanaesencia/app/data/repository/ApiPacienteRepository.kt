@@ -27,7 +27,7 @@ class ApiPacienteRepository(
     override val pacienteActual: StateFlow<Paciente?> = _pacienteActual
 
     /** Carga el snapshot inicial desde DataStore (al iniciar la app). */
-    suspend fun cargarSnapshot() {
+    override suspend fun cargarSnapshot() {
         val json = tokenStore.obtenerPacienteJson() ?: return
         try {
             _pacienteActual.value = tokenStore.desdeJson(json, Paciente::class.java)

@@ -1,6 +1,7 @@
 package cl.sanaesencia.app.data
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import cl.sanaesencia.app.BuildConfig
 import cl.sanaesencia.app.data.local.SanaesenciaDatabase
 import cl.sanaesencia.app.data.remote.AuthInterceptor
@@ -18,8 +19,10 @@ import cl.sanaesencia.app.data.repository.ApiPacienteRepository
 import cl.sanaesencia.app.data.repository.ApiProductoRepository
 import cl.sanaesencia.app.data.token.TokenStore
 import cl.sanaesencia.app.domain.repository.AuthRepository
+import cl.sanaesencia.app.domain.repository.CarritoRepository
 import cl.sanaesencia.app.domain.repository.CitaRepository
 import cl.sanaesencia.app.domain.repository.EspecialistaRepository
+import cl.sanaesencia.app.domain.repository.PacienteRepository
 import cl.sanaesencia.app.domain.repository.ProductoRepository
 import okhttp3.OkHttpClient
 
@@ -74,36 +77,87 @@ object ServiceLocator {
         RetrofitFactory.crearRetrofit(BuildConfig.TIENDA_URL, okHttp).create(TiendaApi::class.java)
     }
 
-    // --- Repositorios ---
+    // --- Repositorios (con seam de sustitución para pruebas E2E) ---
+
+    private var authPruebas: AuthRepository? = null
+    private var pacientePruebas: PacienteRepository? = null
+    private var especialistaPruebas: EspecialistaRepository? = null
+    private var citaPruebas: CitaRepository? = null
+    private var productoPruebas: ProductoRepository? = null
+    private var carritoPruebas: CarritoRepository? = null
+
+    /**
+     * Instala dobles de repositorio para pruebas instrumentadas.
+     * Patrón Dependency Injection sobre Service Locator: las pantallas
+     * siguen pidiendo `ServiceLocator.*`, pero reciben los dobles.
+     */
+    @VisibleForTesting
+    fun instalarRepositoriosDePrueba(
+        auth: AuthRepository? = null,
+        paciente: PacienteRepository? = null,
+        especialista: EspecialistaRepository? = null,
+        cita: CitaRepository? = null,
+        producto: ProductoRepository? = null,
+        carrito: CarritoRepository? = null
+    ) {
+        authPruebas = auth
+        pacientePruebas = paciente
+        especialistaPruebas = especialista
+        citaPruebas = cita
+        productoPruebas = producto
+        carritoPruebas = carrito
+    }
+
+    /** Restaura los repositorios reales (al terminar cada test). */
+    @VisibleForTesting
+    fun limpiarRepositoriosDePrueba() = instalarRepositoriosDePrueba()
 
     val especialidadCatalogo: EspecialidadCatalogo by lazy {
         EspecialidadCatalogo(clinicaApi)
     }
 
-    val authRepository: AuthRepository by lazy {
+    val authRepository: AuthRepository
+        get() = authPruebas ?: authRepositoryInterno
+
+    val pacienteRepository: PacienteRepository
+        get() = pacientePruebas ?: pacienteRepositoryInterno
+
+    val especialistaRepository: EspecialistaRepository
+        get() = especialistaPruebas ?: especialistaRepositoryInterno
+
+    val citaRepository: CitaRepository
+        get() = citaPruebas ?: citaRepositoryInterno
+
+    val productoRepository: ProductoRepository
+        get() = productoPruebas ?: productoRepositoryInterno
+
+    val carritoRepository: CarritoRepository
+        get() = carritoPruebas ?: carritoRepositoryInterno
+
+    private val authRepositoryInterno: AuthRepository by lazy {
         ApiAuthRepository(authApi, tokenStore) {
-            pacienteRepository.cargarSnapshot()
+            pacienteRepositoryInterno.cargarSnapshot()
             especialidadCatalogo.cargar()
         }
     }
 
-    val pacienteRepository: ApiPacienteRepository by lazy {
+    private val pacienteRepositoryInterno: ApiPacienteRepository by lazy {
         ApiPacienteRepository(authApi, tokenStore)
     }
 
-    val especialistaRepository: EspecialistaRepository by lazy {
+    private val especialistaRepositoryInterno: EspecialistaRepository by lazy {
         ApiEspecialistaRepository(clinicaApi)
     }
 
-    val citaRepository: CitaRepository by lazy {
+    private val citaRepositoryInterno: CitaRepository by lazy {
         ApiCitaRepository(clinicaApi, database.citaDao, especialidadCatalogo)
     }
 
-    val productoRepository: ProductoRepository by lazy {
+    private val productoRepositoryInterno: ProductoRepository by lazy {
         ApiProductoRepository(tiendaApi)
     }
 
-    val carritoRepository: ApiCarritoRepository by lazy {
+    private val carritoRepositoryInterno: ApiCarritoRepository by lazy {
         ApiCarritoRepository(tiendaApi)
     }
 }

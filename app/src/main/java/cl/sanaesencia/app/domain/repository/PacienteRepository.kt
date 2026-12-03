@@ -12,6 +12,9 @@ interface PacienteRepository {
     /** Snapshot local del paciente (para UI offline básica). */
     val pacienteActual: StateFlow<Paciente?>
 
+    /** Carga el snapshot local del paciente tras el login. */
+    suspend fun cargarSnapshot()
+
     /** Descarga el perfil desde el backend. */
     suspend fun refrescarPerfil(): ApiResultado<Paciente>
 
