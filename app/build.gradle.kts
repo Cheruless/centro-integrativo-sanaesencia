@@ -40,14 +40,15 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // URLs de los microservicios (demo: teléfono físico → IP LAN de la PC).
+        // URLs de los microservicios: se leen de local.properties (ver local.properties.example).
+        // Fallback solo desarrollo: IP LAN de la PC para teléfono físico en la misma red WiFi.
         val props = Properties()
         val localFile = rootProject.file("local.properties")
-        val ip = "192.168.1.91"
+        val ipDesarrollo = "192.168.1.91" // fallback solo desarrollo (IP LAN)
         if (localFile.exists()) localFile.inputStream().use { props.load(it) }
-        buildConfigField("String", "AUTH_URL", "\"${props.getProperty("AUTH_URL", "http://$ip:8081/")}\"")
-        buildConfigField("String", "CLINICA_URL", "\"${props.getProperty("CLINICA_URL", "http://$ip:8082/")}\"")
-        buildConfigField("String", "TIENDA_URL", "\"${props.getProperty("TIENDA_URL", "http://$ip:8083/")}\"")
+        buildConfigField("String", "AUTH_URL", "\"${props.getProperty("AUTH_URL", "http://$ipDesarrollo:8081/")}\"")
+        buildConfigField("String", "CLINICA_URL", "\"${props.getProperty("CLINICA_URL", "http://$ipDesarrollo:8082/")}\"")
+        buildConfigField("String", "TIENDA_URL", "\"${props.getProperty("TIENDA_URL", "http://$ipDesarrollo:8083/")}\"")
     }
 
     buildTypes {
